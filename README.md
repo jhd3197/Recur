@@ -150,6 +150,12 @@ pip install pulso
 playwright install
 ```
 
+For the HTTP API server:
+
+```bash
+pip install "pulso[api]"
+```
+
 ## Quick Start
 
 ```python
@@ -359,6 +365,34 @@ volumes:
 
 See [DOCKER.md](DOCKER.md) for complete deployment guide.
 
+### API Service
+
+If you want to use Pulso from non-Python clients, the HTTP API server lets any language call Pulso over HTTP while keeping the same cache, hashing, and domain policies.
+
+Example endpoints:
+- `POST /fetch` with `{ "url": "https://example.com", "force": false }`
+- `GET /metadata?url=https://example.com`
+- `GET /has_changed?url=https://example.com`
+- `POST /snapshot` with `{ "url": "https://example.com" }`
+
+Run the API server:
+
+```bash
+pulso serve --host 0.0.0.0 --port 8080
+```
+
+Docker usage:
+
+```bash
+docker run -p 8080:8080 \
+  -e PULSO_CACHE_BACKEND=redis \
+  -e PULSO_REDIS_URL=redis://redis:6379/0 \
+  pulso:latest \
+  pulso serve --host 0.0.0.0 --port 8080
+```
+
+Health check: `GET /health`
+
 ## Examples
 
 Complete working examples are available in the [examples/](examples/) folder:
@@ -447,6 +481,39 @@ Load configuration from environment file.
 **Parameters:**
 - `env_file` - Path to .env file (default: ".env")
 
+### Proposed Driver API (Custom Fetch Backends)
+
+This is a proposed extension for custom drivers. The goal is to keep caching and hashing consistent while making the fetch layer interchangeable.
+
+Minimal driver shape:
+
+```python
+class FetchDriver:
+    name = "requests"
+
+    def fetch(self, url: str, timeout: float = 30.0) -> str:
+        """Return HTML as a string or raise FetchError on failure."""
+        ...
+```
+
+Example: register a custom driver (remote browser, Android device, etc.):
+
+```python
+import pulso
+
+class AndroidBrowserDriver:
+    name = "android_browser"
+
+    def fetch(self, url: str, timeout: float = 30.0) -> str:
+        # Call your device bridge and return HTML
+        return get_html_from_device(url, timeout=timeout)
+
+pulso.register_driver(AndroidBrowserDriver())  # Proposed API
+pulso.register_domain("mobile-site.com", ttl="30m", driver="android_browser")
+```
+
+If a driver fails, Pulso applies the same retry and fallback rules as any other driver.
+
 ### Cache Manager
 
 #### `cache.clear(domain: Optional[str] = None, url: Optional[str] = None) -> None`
@@ -501,6 +568,38 @@ requests + persistent memory + domain policies + content hashing
 
 You call `fetch()` multiple times on the same URLs, and Pulso intelligently decides whether a network request is actually needed.
 
+### Request Flow (Cache + Drivers)
+
+```mermaid
+flowchart TD
+    A[fetch(url)] --> B{Session cache hit?}
+    B -- yes --> C{TTL still valid?}
+    C -- yes --> D[Return cached HTML]
+    C -- no --> E[Select driver for domain]
+    B -- no --> E
+    E --> F[Driver fetches HTML]
+    F --> G[Normalize + hash content]
+    G --> H{Changed?}
+    H -- no --> I[Update fetch_time]
+    H -- yes --> J[Update change_time + snapshot]
+    I --> K[Store HTML + metadata]
+    J --> K
+    K --> L[Return HTML]
+```
+
+This flow shows how Pulso decides between cache reuse and a live request, and how drivers plug into the fetch step.
+
+### Driver Model (Interchangeable Backends)
+
+Drivers are the fetch engines. Pulso chooses the driver per domain today, and the design below outlines how a custom driver API could plug in to fetch HTML from any source (Python requests, Playwright, remote browser, or a device).
+
+Example use cases:
+- **Requests driver** for static pages.
+- **Playwright driver** for JavaScript-heavy sites.
+- **Custom driver** that pulls HTML from an Android device or a remote browser farm.
+
+Pulso treats every driver the same way: it requests HTML, then normalizes, hashes, caches, and returns it.
+
 ### Design Principles
 
 **Stateful over Stateless**
@@ -539,6 +638,7 @@ Features under development or consideration:
 - [ ] Export adapters for AI/LLM pipelines
 - [ ] Async/await support
 - [ ] Custom hash functions
+- [ ] Custom driver API (pluggable fetch backends)
 - [ ] Webhook notifications
 
 ## Contributing

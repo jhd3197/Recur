@@ -43,11 +43,20 @@ setup(
             "flake8>=6.0.0",
             "mypy>=1.5.0",
         ],
+        "api": [
+            "flask>=2.3.0",
+        ],
         "redis": [
             "redis>=5.0.0",
         ],
         "all": [
             "redis>=5.0.0",
+            "flask>=2.3.0",
         ],
+    },
+    entry_points={
+        "console_scripts": [
+            "pulso=pulso.cli:main",
+        ]
     },
 )
